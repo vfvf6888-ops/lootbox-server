@@ -1,0 +1,220 @@
+import express from 'express';
+import { verifyInitData } from './auth.js';
+import { genItem, R, SHARDS, xpNeed } from './game.js';
+import { getCrates, setCrateOverride, logAct, getEvent, setEvent } from './db.js';
+
+export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false, broadcast = async () => 0, allowOrigin = '*' }) {
+  const app = express();
+  app.use((req, res, next) => { // CORS: игра может лежать на другом домене (Hugging Face)
+    res.set({ 'Access-Control-Allow-Origin': allowOrigin, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Dev-User', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Max-Age': '86400' });
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    next();
+  });
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.static(new URL('../public', import.meta.url).pathname));
+
+  const q = {
+    user: db.prepare('SELECT * FROM users WHERE id=?'),
+    upsert: db.prepare('INSERT INTO users(id,name,created_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name'),
+    items: db.prepare('SELECT * FROM items WHERE user_id=? ORDER BY r DESC, pw DESC'),
+    item: db.prepare('SELECT * FROM items WHERE id=? AND user_id=?'),
+  };
+  const outItem = (i) => ({ ...i, stats: JSON.parse(i.stats), equipped: !!i.equipped });
+  const outUser = (u) => ({ id: u.id, name: u.name, coins: u.coins, xp: u.xp, xpNeed: xpNeed(u.lv), lv: u.lv, shards: u.shards, opened: u.opened });
+
+  function giveXp(uid, n) {
+    const u = q.user.get(uid); let { xp, lv } = u; xp += n;
+    while (xp >= xpNeed(lv)) { xp -= xpNeed(lv); lv++; }
+    db.prepare('UPDATE users SET xp=?, lv=? WHERE id=?').run(xp, lv, uid);
+  }
+
+  // --- авторизация + простой лимит запросов (1 действие / 250 мс на игрока)
+  const last = new Map();
+  const auth = (req, res, next) => {
+    let u = null;
+    const h = req.headers.authorization || '';
+    if (h.startsWith('tma ')) u = verifyInitData(h.slice(4), token);
+    else if (dev && req.headers['x-dev-user']) u = { id: Number(req.headers['x-dev-user']), first_name: 'Dev' };
+    if (!u) return res.status(401).json({ error: 'auth' });
+    q.upsert.run(u.id, u.username || u.first_name || String(u.id), Date.now());
+    if (q.user.get(u.id).banned) return res.status(403).json({ error: 'banned' });
+    if (req.method === 'POST') {
+      const now = Date.now();
+      if (now - (last.get(u.id) || 0) < 250) return res.status(429).json({ error: 'slow_down' });
+      last.set(u.id, now);
+    }
+    req.uid = u.id; next();
+  };
+  const admin = (req, res, next) => (adminIds.includes(req.uid) ? next() : res.status(403).json({ error: 'forbidden' }));
+  const wrap = (fn) => (req, res) => { try { res.json(fn(req)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } };
+  const fail = (msg, status = 400) => { throw Object.assign(new Error(msg), { status }); };
+
+  app.use('/api', auth);
+  app.use('/admin/api', auth, admin);
+
+  app.get('/api/me', wrap((req) => ({
+    user: outUser(q.user.get(req.uid)), items: q.items.all(req.uid).map(outItem),
+    crates: getCrates(db).map(({ id, t, n, e, p, w }) => ({ id, t, n, e, p, w })), isAdmin: adminIds.includes(req.uid),
+  })));
+
+  app.post('/api/crate/open', wrap((req) => db.transaction(() => {
+    const c = getCrates(db).find((x) => x.id === req.body.id) || fail('no_crate');
+    const u = q.user.get(req.uid);
+    if (u.coins < c.p) fail('no_money');
+    const it = genItem(c);
+    db.prepare('UPDATE users SET coins=coins-?, opened=opened+1 WHERE id=?').run(c.p, req.uid);
+    const id = db.prepare('INSERT INTO items(user_id,cat,em,name,r,pw,stats,created_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run(req.uid, it.cat, it.em, it.name, it.r, it.pw, JSON.stringify(it.s), Date.now()).lastInsertRowid;
+    giveXp(req.uid, 3);
+    logAct(db, req.uid, 'open', { crate: c.id, item: id, r: it.r });
+    return { item: outItem(q.item.get(id, req.uid)), user: outUser(q.user.get(req.uid)) };
+  })()));
+
+  app.post('/api/item/sell', wrap((req) => db.transaction(() => {
+    const it = q.item.get(req.body.id, req.uid) || fail('no_item');
+    if (it.equipped) fail('equipped');
+    db.prepare('DELETE FROM items WHERE id=?').run(it.id);
+    db.prepare('UPDATE users SET coins=coins+? WHERE id=?').run(R[it.r].v, req.uid);
+    logAct(db, req.uid, 'sell', { item: it.id, gain: R[it.r].v });
+    return { user: outUser(q.user.get(req.uid)) };
+  })()));
+
+  app.post('/api/item/dismantle', wrap((req) => db.transaction(() => {
+    const it = q.item.get(req.body.id, req.uid) || fail('no_item');
+    if (it.equipped) fail('equipped');
+    db.prepare('DELETE FROM items WHERE id=?').run(it.id);
+    db.prepare('UPDATE users SET shards=shards+? WHERE id=?').run(SHARDS[it.r], req.uid);
+    return { user: outUser(q.user.get(req.uid)) };
+  })()));
+
+  app.post('/api/item/equip', wrap((req) => db.transaction(() => {
+    const it = q.item.get(req.body.id, req.uid) || fail('no_item');
+    db.prepare('UPDATE items SET equipped=0 WHERE user_id=? AND cat=?').run(req.uid, it.cat);
+    if (!it.equipped) db.prepare('UPDATE items SET equipped=1 WHERE id=?').run(it.id);
+    return { items: q.items.all(req.uid).map(outItem) };
+  })()));
+
+  app.post('/api/bonus', wrap((req) => db.transaction(() => {
+    const u = q.user.get(req.uid), wait = u.bonus_at + bonusCd * 1000 - Date.now();
+    if (wait > 0) fail('wait_' + Math.ceil(wait / 1000));
+    db.prepare('UPDATE users SET coins=coins+300, bonus_at=? WHERE id=?').run(Date.now(), req.uid);
+    return { user: outUser(q.user.get(req.uid)) };
+  })()));
+
+  // ---------------- Облачное сохранение, настройки, подарки ----------------
+  app.get('/api/config', wrap(() => ({ crates: getCrates(db).map(({ id, p, w }) => ({ id, p, w })), ...getEvent(db), serverTime: Date.now() })));
+
+  app.get('/api/save', wrap((req) => {
+    const r = db.prepare('SELECT data FROM saves WHERE user_id=?').get(req.uid);
+    return { data: r ? JSON.parse(r.data) : null };
+  }));
+  app.post('/api/save', wrap((req) => {
+    const d = req.body.data;
+    if (!d || typeof d !== 'object' || !Array.isArray(d.items) || d.items.length > 3000) fail('bad_save');
+    const lv = Math.trunc(d.lv) || 1, raids = Math.trunc(d.raids) || 0, best = Math.trunc(d.best) || 0;
+    if (lv < 1 || best < 0 || best > 6 || raids < 0) fail('bad_save');
+    const has = db.prepare('SELECT 1 x FROM saves WHERE user_id=?').get(req.uid), prev = q.user.get(req.uid);
+    // грубая защита рейтинга: нельзя «перепрыгнуть» уровень или число рейдов
+    if (has ? (lv > prev.lv + 5 || raids > prev.raids + 3) : (lv > 60 || raids > 500)) fail('suspicious', 409);
+    const json = JSON.stringify(d);
+    if (json.length > 900000) fail('too_big');
+    db.prepare('INSERT INTO saves(user_id,data,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at').run(req.uid, json, Date.now());
+    db.prepare('UPDATE users SET lv=?, xp=?, raids=?, best=? WHERE id=?').run(lv, Math.max(0, Math.trunc(d.xp) || 0), raids, best, req.uid);
+    return { ok: true };
+  }));
+  app.post('/api/gifts/claim', wrap((req) => db.transaction(() => {
+    const g = db.prepare('SELECT id,coins,shards,note FROM gifts WHERE user_id=? AND claimed=0').all(req.uid);
+    db.prepare('UPDATE gifts SET claimed=1 WHERE user_id=? AND claimed=0').run(req.uid);
+    return { gifts: g };
+  })()));
+
+  // ---------------- Рейтинг ----------------
+  const ORDER = { lv: 'lv DESC, xp DESC', raids: 'raids DESC, lv DESC', best: 'best DESC, lv DESC' };
+  app.get('/api/rating', wrap((req) => {
+    const by = ORDER[req.query.by] ? req.query.by : 'lv';
+    const rows = db.prepare(`SELECT id,name,lv,raids,best FROM users WHERE banned=0 AND id IN (SELECT user_id FROM saves) ORDER BY ${ORDER[by]} LIMIT 1000`).all();
+    const me = rows.findIndex((r) => r.id === req.uid);
+    return { by, myRank: me < 0 ? null : me + 1, top: rows.slice(0, 50).map((r, i) => ({ rank: i + 1, name: r.name, lv: r.lv, raids: r.raids, best: r.best, me: r.id === req.uid })) };
+  }));
+
+  // ---------------- Общий чат (опрос раз в несколько секунд) ----------------
+  const URL_RE = /(https?:\/\/|t\.me|www\.|@\w{4,}|\.(com|ru|org|net|io|me|xyz)\b)/i;
+  app.get('/api/chat', wrap((req) => {
+    const after = Number(req.query.after) || 0;
+    const rows = after
+      ? db.prepare('SELECT id,user_id,name,text,ts FROM chat WHERE id>? AND deleted=0 ORDER BY id LIMIT 100').all(after)
+      : db.prepare('SELECT * FROM (SELECT id,user_id,name,text,ts FROM chat WHERE deleted=0 ORDER BY id DESC LIMIT 50) ORDER BY id').all();
+    return { messages: rows.map((m) => ({ id: m.id, name: m.name, text: m.text, ts: m.ts, mine: m.user_id === req.uid })) };
+  }));
+  app.post('/api/chat', wrap((req) => db.transaction(() => {
+    const text = String(req.body.text || '').replace(/\s+/g, ' ').trim();
+    if (!text || text.length > 200) fail('bad_text');
+    if (URL_RE.test(text)) fail('no_links');
+    const u = q.user.get(req.uid), now = Date.now();
+    if (u.muted_until > now) fail('muted');
+    if (now - u.chat_at < 3000) fail('slow_down', 429);
+    db.prepare('UPDATE users SET chat_at=? WHERE id=?').run(now, req.uid);
+    const id = db.prepare('INSERT INTO chat(user_id,name,text,ts) VALUES(?,?,?,?)').run(req.uid, String(u.name).slice(0, 24), text, now).lastInsertRowid;
+    return { id };
+  })()));
+
+  // ---------------- Админка ----------------
+  app.get('/admin/api/stats', wrap(() => ({
+    users: db.prepare('SELECT COUNT(*) n FROM users').get().n,
+    coins: db.prepare('SELECT COALESCE(SUM(coins),0) n FROM users').get().n,
+    items: db.prepare('SELECT COUNT(*) n FROM items').get().n,
+    opened: db.prepare('SELECT COALESCE(SUM(opened),0) n FROM users').get().n,
+    top: db.prepare('SELECT id,name,lv,coins FROM users ORDER BY lv DESC, xp DESC LIMIT 10').all(),
+    log: db.prepare('SELECT * FROM log ORDER BY id DESC LIMIT 20').all(),
+    crates: getCrates(db),
+  })));
+  app.post('/admin/api/grant', wrap((req) => {
+    const { userId, coins = 0, shards = 0 } = req.body;
+    if (!q.user.get(userId)) fail('no_user', 404);
+    db.prepare('UPDATE users SET coins=coins+?, shards=shards+? WHERE id=?').run(Math.trunc(coins), Math.trunc(shards), userId);
+    db.prepare('INSERT INTO gifts(user_id,coins,shards,note,created_at) VALUES(?,?,?,?,?)').run(userId, Math.trunc(coins), Math.trunc(shards), String(req.body.note || 'Подарок от администрации').slice(0, 80), Date.now());
+    logAct(db, userId, 'admin_grant', { by: req.uid, coins, shards });
+    return { user: outUser(q.user.get(userId)) };
+  }));
+  app.post('/admin/api/ban', wrap((req) => {
+    db.prepare('UPDATE users SET banned=? WHERE id=?').run(req.body.banned ? 1 : 0, req.body.userId);
+    logAct(db, req.body.userId, 'admin_ban', { by: req.uid, banned: !!req.body.banned });
+    return { ok: true };
+  }));
+  app.post('/admin/api/crate', wrap((req) => {
+    const { id, p, w } = req.body, patch = {};
+    if (!getCrates(db).some((c) => c.id === id)) fail('no_crate', 404);
+    if (p !== undefined) { if (!(p >= 0)) fail('bad_price'); patch.p = Math.round(p); }
+    if (w !== undefined) { if (!Array.isArray(w) || w.length !== 7 || w.some((x) => !(x >= 0))) fail('bad_weights'); patch.w = w; }
+    setCrateOverride(db, id, patch);
+    logAct(db, req.uid, 'admin_crate', { id, ...patch });
+    return { crates: getCrates(db) };
+  }));
+  app.get('/admin/api/players', wrap((req) => {
+    const s = String(req.query.search || '').trim(), like = `%${s}%`;
+    return { players: db.prepare(`SELECT u.id,u.name,u.lv,u.raids,u.best,u.banned,u.muted_until,(SELECT updated_at FROM saves WHERE user_id=u.id) seen
+      FROM users u WHERE (?='' OR CAST(u.id AS TEXT)=? OR u.name LIKE ?) ORDER BY u.lv DESC LIMIT 100`).all(s, s, like) };
+  }));
+  app.post('/admin/api/event', wrap((req) => {
+    const xpMul = Number(req.body.xpMul || 1);
+    if (!(xpMul >= 1 && xpMul <= 10)) fail('bad_xpMul');
+    setEvent(db, { announce: String(req.body.announce || '').slice(0, 200), xpMul });
+    logAct(db, req.uid, 'admin_event', req.body);
+    return getEvent(db);
+  }));
+  app.post('/admin/api/mute', wrap((req) => {
+    const until = Date.now() + Math.max(0, Number(req.body.minutes) || 0) * 60000;
+    db.prepare('UPDATE users SET muted_until=? WHERE id=?').run(until, req.body.userId);
+    logAct(db, req.body.userId, 'admin_mute', { by: req.uid, minutes: req.body.minutes });
+    return { ok: true };
+  }));
+  app.get('/admin/api/chat', wrap(() => ({ messages: db.prepare('SELECT id,user_id,name,text,ts FROM chat WHERE deleted=0 ORDER BY id DESC LIMIT 100').all() })));
+  app.post('/admin/api/chat/delete', wrap((req) => { db.prepare('UPDATE chat SET deleted=1 WHERE id=?').run(req.body.id); return { ok: true }; }));
+  app.post('/admin/api/broadcast', async (req, res) => {
+    const text = String(req.body.text || '').slice(0, 1000);
+    if (!text) return res.status(400).json({ error: 'empty' });
+    logAct(db, req.uid, 'admin_broadcast', { text });
+    res.json({ recipients: await broadcast(text) });
+  });
+  return app;
+}
