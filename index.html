@@ -339,7 +339,7 @@ async function pollChat(){const box=$('cm');if(!box||tab!=='world'){stopChat();r
  try{const j=await sapi('/api/chat?after='+chatLast),ms=j.messages.filter(m=>m.id>chatLast);if(!ms.length)return;
   const near=!chatLast||box.scrollHeight-box.scrollTop-box.clientHeight<60;
   ms.forEach(m=>{chatLast=Math.max(chatLast,m.id);const d=document.createElement('div');d.style.margin='3px 0';d.innerHTML=`<b style='color:${m.mine?'var(--ac)':'var(--tx)'}'>${esc(m.name)}</b>: ${esc(m.text)}`;box.appendChild(d)});
-  if(near)box.scrollTop=box.scrollHeight}catch(e){}}
+  if(near)box.scrollTop=box.scrollHeight}catch(e){if(!box.dataset.e){box.dataset.e=1;box.insertAdjacentHTML('beforeend','<div class="sm">⚠ Чат не загрузился: '+esc(e.message)+'</div>')}}}
 function diagLine(){return `<div class='sm' style='margin:6px 0'>Сервер: ${esc(API||'адрес не задан в config.js')} · вход Telegram: ${TGW&&TGW.initData?'есть':'нет'} · синхронизация: ${cloudReady?'ок':'нет'}${cloudErr?' · ошибка: '+esc(cloudErr):''}</div>`}
 function worldR(v){if(online()&&!cloudReady)cloudInit();
  const L=[['rt','🏆 Рейтинг'],['ch','💬 Чат']],bindW=()=>v.querySelectorAll('.sub [data-k]').forEach(b=>b.onclick=()=>{wsub=b.dataset.v;render()});
@@ -352,7 +352,7 @@ function worldR(v){if(online()&&!cloudReady)cloudInit();
  }else{
   v.innerHTML=h+`<div class='card' style='text-align:left'><div id='cm' style='height:46vh;overflow-y:auto;font-size:13px'></div><div class='row'><input id='ci' maxlength='200' placeholder='Сообщение…' style='flex:3;padding:8px;border-radius:8px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font:inherit'><button class='btn' id='csend'>➤</button></div><div class='sm'>Ссылки запрещены. Одно сообщение в 3 секунды.</div></div>`;bindW();
   chatLast=0;stopChat();pollChat();chatT=setInterval(pollChat,3000);
-  const send=async()=>{const i=$('ci'),t=i.value.trim();if(!t)return;try{await sapi('/api/chat',{text:t});i.value='';pollChat()}catch(e){toast({no_links:'Ссылки запрещены',slow_down:'Не так быстро',muted:'Вы заглушены'}[e.message]||'Ошибка')}};
+  const send=async()=>{const i=$('ci'),t=i.value.trim();if(!t)return;try{await sapi('/api/chat',{text:t});i.value='';pollChat()}catch(e){toast({no_links:'Ссылки запрещены',slow_down:'Не так быстро',muted:'Вы заглушены'}[e.message]||('Ошибка: '+e.message))}};
   $('csend').onclick=send;$('ci').onkeydown=e=>{if(e.key==='Enter')send()}}}
 function tgFs(){const w=window.Telegram&&Telegram.WebApp;if(!w||!w.requestFullscreen)return toast('Доступно только в Telegram');if(w.isVersionAtLeast&&!w.isVersionAtLeast('8.0'))return toast('Ваш Telegram передаёт версию API '+w.version+', нужна 8.0+');try{w.isFullscreen?w.exitFullscreen():w.requestFullscreen()}catch(e){toast(w.platform+', API '+w.version+': '+(e.message||e))}}
 render();
