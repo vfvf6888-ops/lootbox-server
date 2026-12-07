@@ -317,7 +317,7 @@ function render(){
 }
 $("bonus").onclick=()=>{const w=S.bonusAt+300000-Date.now();
  if(w>0)return toast(`Бонус через ${Math.ceil(w/1000)} с`);S.coins+=300;S.bonusAt=Date.now();save();toast("+300 🪙");render()};
-let CFG={},cloudReady=false,svT=null,wsub='rt',rby='lv',chatLast=0,chatT=null;
+let CFG={},cloudErr='',cloudReady=false,svT=null,wsub='rt',rby='lv',chatLast=0,chatT=null;
 const TGW=window.Telegram&&window.Telegram.WebApp,API=(window.GAME_API||'').replace(/\/$/,'');
 const online=()=>!!(API&&TGW&&TGW.initData);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -332,16 +332,17 @@ async function cloudInit(){if(!online())return;
   await new Promise(r=>setTimeout(r,300));const g=((await sapi('/api/gifts/claim',{}).catch(()=>({gifts:[]}))).gifts)||[];
   if(g.length){let c=0,s=0;g.forEach(x=>{c+=x.coins;s+=x.shards});S.coins+=c;S.sh+=s;save();toast('🎁 Подарок: +'+c+'🪙 +'+s+'🔹')}
   else if(CFG.announce)toast('📢 '+CFG.announce);
-  render()}catch(e){console.warn('server:',e.message)}}
+  render()}catch(e){cloudErr=e.message;console.warn('server:',e.message)}}
 function stopChat(){clearInterval(chatT);chatT=null}
 async function pollChat(){const box=$('cm');if(!box||tab!=='world'){stopChat();return}
  try{const j=await sapi('/api/chat?after='+chatLast),ms=j.messages.filter(m=>m.id>chatLast);if(!ms.length)return;
   const near=!chatLast||box.scrollHeight-box.scrollTop-box.clientHeight<60;
   ms.forEach(m=>{chatLast=Math.max(chatLast,m.id);const d=document.createElement('div');d.style.margin='3px 0';d.innerHTML=`<b style='color:${m.mine?'var(--ac)':'var(--tx)'}'>${esc(m.name)}</b>: ${esc(m.text)}`;box.appendChild(d)});
   if(near)box.scrollTop=box.scrollHeight}catch(e){}}
-function worldR(v){
+function diagLine(){return `<div class='sm' style='margin:6px 0'>Сервер: ${esc(API||'адрес не задан в config.js')} · вход Telegram: ${TGW&&TGW.initData?'есть':'нет'} · синхронизация: ${cloudReady?'ок':'нет'}${cloudErr?' · ошибка: '+esc(cloudErr):''}</div>`}
+function worldR(v){if(online()&&!cloudReady)cloudInit();
  const L=[['rt','🏆 Рейтинг'],['ch','💬 Чат']],bindW=()=>v.querySelectorAll('.sub [data-k]').forEach(b=>b.onclick=()=>{wsub=b.dataset.v;render()});
- let h=(CFG.announce?`<div class='card' style='margin-bottom:8px'>📢 ${esc(CFG.announce)}${CFG.xpMul>1?' · опыт ×'+CFG.xpMul:''}</div>`:'')+subs(L,wsub,'ws');
+ let h=(CFG.announce?`<div class='card' style='margin-bottom:8px'>📢 ${esc(CFG.announce)}${CFG.xpMul>1?' · опыт ×'+CFG.xpMul:''}</div>`:'')+subs(L,wsub,'ws')+diagLine();
  if(!online()){v.innerHTML=h+`<div class='card sm'>Рейтинг и чат работают, когда игра открыта в Telegram и подключена к серверу (адрес задаётся в config.js).</div>`;bindW();return}
  if(wsub==='rt'){stopChat();
   v.innerHTML=h+`<div class='sub'>`+[['lv','⭐ Уровень'],['raids','⚔️ Рейды'],['best','💎 Находка']].map(t=>`<button class='${rby===t[0]?'on':''}' data-rb='${t[0]}'>${t[1]}</button>`).join('')+`</div><div id='rl' class='sm'>Загрузка…</div>`;bindW();
