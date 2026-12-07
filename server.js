@@ -11,7 +11,10 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     next();
   });
   app.use(express.json({ limit: '1mb' }));
-  app.use(express.static(new URL('../public', import.meta.url).pathname));
+  const here = (f) => new URL('./' + f, import.meta.url).pathname;
+  app.get(['/', '/index.html'], (req, res) => res.sendFile(here('index.html')));
+  app.get('/admin.html', (req, res) => res.sendFile(here('admin.html')));
+  app.get('/config.js', (req, res) => res.sendFile(here('config.js')));
 
   const q = {
     user: db.prepare('SELECT * FROM users WHERE id=?'),
