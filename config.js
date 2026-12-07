@@ -1,2 +1,1 @@
-// Игра и сервер на одном адресе: запросы идут на тот же домен.
-window.GAME_API = location.origin;
+window.GAME_API = "https://lootbox-server.onrender.com"
