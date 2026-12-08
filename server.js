@@ -1,6 +1,7 @@
 import express from 'express';
 import { verifyInitData } from './auth.js';
 import { genItem, R, SHARDS, xpNeed } from './game.js';
+import { bossState, hitBoss, spawnBoss, stopBoss, getBoss, finalize } from './boss.js';
 import { getCrates, setCrateOverride, logAct, getEvent, setEvent } from './db.js';
 
 export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false, broadcast = async () => 0, allowOrigin = '*' }) {
@@ -131,6 +132,23 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     return { gifts: g };
   })()));
 
+  // ---------------- Пульс: игра раз в несколько секунд узнаёт о подарках, объявлениях, чате и боссе ----------------
+  app.get('/api/pulse', wrap((req) => {
+    finalize(db);
+    const ev = getEvent(db), b = getBoss(db);
+    return {
+      announce: ev.announce, xpMul: ev.xpMul,
+      gifts: db.prepare('SELECT COUNT(*) n FROM gifts WHERE user_id=? AND claimed=0').get(req.uid).n,
+      chatMax: db.prepare('SELECT COALESCE(MAX(id),0) m FROM chat WHERE deleted=0').get().m,
+      crates: getCrates(db).map(({ id, p, w }) => ({ id, p, w })),
+      boss: b && b.status === 'active' ? { id: b.id, name: b.name, emoji: b.emoji, hp: b.hp, maxHp: b.maxHp, endsAt: b.endsAt } : null,
+    };
+  }));
+
+  // ---------------- Мировой босс ----------------
+  app.get('/api/boss', wrap((req) => bossState(db, req.uid)));
+  app.post('/api/boss/hit', wrap((req) => hitBoss(db, req.uid)));
+
   // ---------------- Рейтинг ----------------
   const ORDER = { lv: 'lv DESC, xp DESC', raids: 'raids DESC, lv DESC', best: 'best DESC, lv DESC' };
   app.get('/api/rating', wrap((req) => {
@@ -205,6 +223,9 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     logAct(db, req.uid, 'admin_event', req.body);
     return getEvent(db);
   }));
+  app.get('/admin/api/boss', wrap((req) => ({ ...bossState(db, req.uid), raw: getBoss(db) })));
+  app.post('/admin/api/boss/spawn', wrap((req) => { const b = spawnBoss(db, req.body); logAct(db, req.uid, 'admin_boss_spawn', { name: b.name, hp: b.maxHp }); return { boss: b }; }));
+  app.post('/admin/api/boss/stop', wrap((req) => { logAct(db, req.uid, 'admin_boss_stop', {}); return { boss: stopBoss(db) }; }));
   app.post('/admin/api/mute', wrap((req) => {
     const until = Date.now() + Math.max(0, Number(req.body.minutes) || 0) * 60000;
     db.prepare('UPDATE users SET muted_until=? WHERE id=?').run(until, req.body.userId);

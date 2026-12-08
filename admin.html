@@ -9,6 +9,7 @@ button.g{background:#444}pre{white-space:pre-wrap;font-size:11px;opacity:.8}tabl
 <div class="c"><b>👥 Игроки</b> <input id="ps" placeholder="ID или имя" size="14"><button onclick="players()">Найти</button><table id="pl"></table></div>
 <div class="c"><b>💬 Чат (последние сообщения)</b><div id="ch"></div></div>
 <div class="c"><b>📦 Ящик: цена и шансы (7 чисел: от обычного до уникального)</b><br><select id="cs"></select><input id="cp" placeholder="цена" size="7"><br><input id="cw" size="30"><button onclick="saveCrate()">Сохранить</button></div>
+<div class="c"><b>🐉 Мировой босс</b> <span id="bst"></span><br><input id="bn" placeholder="Название" size="14" value="Дракон"><input id="be" placeholder="эмодзи" size="3" value="🐉"><input id="bh" placeholder="здоровье" size="9" value="100000"><input id="bm" placeholder="минут" size="4" value="60"><br>Награда: <input id="brc" size="6" value="2000"> монет <input id="brs" size="4" value="20"> осколков (топ-3 получают ×3, ×2, ×1.5)<br><button onclick="bossGo()">Запустить босса</button><button class="g" onclick="bossStop()">Остановить</button><button class="g" onclick="bossInfo()">Обновить</button></div>
 <div class="c"><b>📣 Рассылка через бота</b><br><textarea id="bt" rows="3" cols="34"></textarea><br><button onclick="bc()">Отправить всем</button></div>
 <div class="c"><b>Последние действия</b><pre id="lg"></pre></div>
 <script>
@@ -32,5 +33,8 @@ async function ban(b){await api('/admin/api/ban',{userId:+$('gu').value,banned:b
 async function mute(){await api('/admin/api/mute',{userId:+$('gu').value,minutes:+$('mm').value||0});alert('Готово');players()}
 async function saveCrate(){await api('/admin/api/crate',{id:$('cs').value,p:+$('cp').value,w:$('cw').value.split(',').map(Number)});alert('Сохранено');load()}
 async function bc(){const j=await api('/admin/api/broadcast',{text:$('bt').value});alert('Получателей: '+j.recipients)}
-load();
+async function bossInfo(){const j=await api('/admin/api/boss');const b=j.boss;$('bst').textContent=b?`${b.emoji} ${b.name}: ${b.hp}/${b.maxHp} (${b.status})`:'нет активного';}
+async function bossGo(){await api('/admin/api/boss/spawn',{name:$('bn').value,emoji:$('be').value,hp:+$('bh').value,minutes:+$('bm').value,rewardCoins:+$('brc').value,rewardShards:+$('brs').value});bossInfo();alert('Босс запущен')}
+async function bossStop(){await api('/admin/api/boss/stop',{});bossInfo()}
+load();bossInfo();
 </script></body></html>

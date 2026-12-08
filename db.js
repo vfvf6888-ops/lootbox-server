@@ -14,9 +14,10 @@ export function openDb(file) {
   CREATE TABLE IF NOT EXISTS saves(user_id INTEGER PRIMARY KEY, data TEXT, updated_at INTEGER);
   CREATE TABLE IF NOT EXISTS gifts(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, coins INTEGER DEFAULT 0, shards INTEGER DEFAULT 0, note TEXT, claimed INTEGER DEFAULT 0, created_at INTEGER);
   CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT, text TEXT, ts INTEGER, deleted INTEGER DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS boss_dmg(boss_id INTEGER, user_id INTEGER, damage INTEGER DEFAULT 0, hits INTEGER DEFAULT 0, PRIMARY KEY(boss_id,user_id));
   CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, action TEXT, data TEXT, ts INTEGER);
   `);
-  for (const c of ['raids INTEGER DEFAULT 0', 'best INTEGER DEFAULT 0', 'muted_until INTEGER DEFAULT 0', 'chat_at INTEGER DEFAULT 0']) {
+  for (const c of ['raids INTEGER DEFAULT 0', 'best INTEGER DEFAULT 0', 'muted_until INTEGER DEFAULT 0', 'chat_at INTEGER DEFAULT 0', 'boss_at INTEGER DEFAULT 0']) {
     try { db.exec('ALTER TABLE users ADD COLUMN ' + c); } catch { /* колонка уже есть */ }
   }
   return db;
