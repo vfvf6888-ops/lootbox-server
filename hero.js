@@ -1,6 +1,6 @@
 // Сервер пересчитывает урон героя по сохранению игрока (те же формулы, что в игре).
 const PETS = [['dmg'], ['dodge'], ['xp'], ['dodge', 'luck'], ['luck', 'xp'], ['dmg', 'xp'], ['dmg', 'dodge'], ['luck', 'dmg', 'xp']];
-const PB = { dmg: 3 }, PM = [1, 1.5, 2.2, 3, 4.2, 6, 9], RB = [5, 10, 18, 30, 45];
+const PB = { dmg: 9 }, PM = [1, 1.5, 2.2, 3, 4.2, 6, 8, 11, 15, 20, 28, 40], RB = [5, 10, 18, 30, 45];
 const RMX = { weapon: 400, armor: 260, artifact: 200, pet: 200 };
 const num = (x) => (Number.isFinite(+x) ? Math.max(0, Math.min(1e7, +x)) : 0);
 const runeEff = (ru) => (RMX[ru.t] || 0) * ((RB[ru.r] || 0) / 45) * (1 + (Math.min(10, num(ru.lv) || 1) - 1) * .3) / 3.7;

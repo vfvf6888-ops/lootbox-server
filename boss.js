@@ -2,7 +2,7 @@ import { heroDamage } from './hero.js';
 import { logAct } from './db.js';
 
 const fail = (msg, status = 400) => { throw Object.assign(new Error(msg), { status }); };
-export const BOSS_COOLDOWN_MS = 3000;
+export const BOSS_COOLDOWN_MS = 180000; // удар раз в 3 минуты
 
 export const getBoss = (db) => { const r = db.prepare('SELECT value FROM config WHERE key=?').get('boss'); return r ? JSON.parse(r.value) : null; };
 const setBoss = (db, b) => db.prepare('INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('boss', JSON.stringify(b));
@@ -19,7 +19,7 @@ export function finalize(db, now = Date.now()) {
     const ins = db.prepare('INSERT INTO gifts(user_id,coins,shards,note,created_at) VALUES(?,?,?,?,?)');
     db.transaction(() => rows.forEach((r, i) => {
       const m = (b.status === 'dead' && bonus[i]) || 1;
-      ins.run(r.user_id, Math.round(b.rewardCoins * k * m), Math.round(b.rewardShards * k * m), `Награда за босса «${b.name}» (место ${i + 1})`, now);
+      ins.run(r.user_id, Math.round(b.rewardCoins * k * m), Math.round(b.rewardShards * k * m), `${b.status === 'dead' ? 'Награда за босса' : 'Босс ушёл, утешительный приз'} «${b.name}» (место ${i + 1})`, now);
     }))();
   }
   b.finalized = true;
@@ -46,6 +46,7 @@ export function bossState(db, uid, now = Date.now()) {
   const rank = my ? db.prepare('SELECT COUNT(*) n FROM boss_dmg WHERE boss_id=? AND damage>?').get(b.id, my.damage).n + 1 : null;
   return {
     boss: { id: b.id, name: b.name, emoji: b.emoji, maxHp: b.maxHp, hp: b.hp, endsAt: b.endsAt, status: b.status },
+    cdLeft: Math.max(0, (db.prepare('SELECT boss_at FROM users WHERE id=?').get(uid) || { boss_at: 0 }).boss_at + BOSS_COOLDOWN_MS - now),
     my: my ? { ...my, rank } : null,
     top: top.map((t, i) => ({ rank: i + 1, name: t.name, damage: t.damage, me: t.id === uid })),
   };
@@ -57,7 +58,7 @@ export function hitBoss(db, uid, now = Date.now()) {
     const b = getBoss(db);
     if (!b || b.status !== 'active') fail('no_boss');
     const u = db.prepare('SELECT boss_at FROM users WHERE id=?').get(uid);
-    if (now - u.boss_at < BOSS_COOLDOWN_MS) fail('cooldown', 429);
+    if (now - u.boss_at < BOSS_COOLDOWN_MS) throw Object.assign(new Error('cooldown'), { status: 429, extra: { left: u.boss_at + BOSS_COOLDOWN_MS - now } });
     const sv = db.prepare('SELECT data FROM saves WHERE user_id=?').get(uid);
     if (!sv) fail('no_save');
     const h = heroDamage(JSON.parse(sv.data));

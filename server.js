@@ -41,6 +41,7 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     else if (dev && req.headers['x-dev-user']) u = { id: Number(req.headers['x-dev-user']), first_name: 'Dev' };
     if (!u) return res.status(401).json({ error: 'auth' });
     q.upsert.run(u.id, u.username || u.first_name || String(u.id), Date.now());
+    db.prepare('UPDATE users SET seen=? WHERE id=?').run(Date.now(), u.id);
     if (q.user.get(u.id).banned) return res.status(403).json({ error: 'banned' });
     if (req.method === 'POST') {
       const now = Date.now();
@@ -50,7 +51,7 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     req.uid = u.id; next();
   };
   const admin = (req, res, next) => (adminIds.includes(req.uid) ? next() : res.status(403).json({ error: 'forbidden' }));
-  const wrap = (fn) => (req, res) => { try { res.json(fn(req)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } };
+  const wrap = (fn) => (req, res) => { try { res.json(fn(req)); } catch (e) { res.status(e.status || 500).json({ error: e.message, ...(e.extra || {}) }); } };
   const fail = (msg, status = 400) => { throw Object.assign(new Error(msg), { status }); };
 
   app.use('/api', auth);
@@ -116,7 +117,7 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     const d = req.body.data;
     if (!d || typeof d !== 'object' || !Array.isArray(d.items) || d.items.length > 3000) fail('bad_save');
     const lv = Math.trunc(d.lv) || 1, raids = Math.trunc(d.raids) || 0, best = Math.trunc(d.best) || 0;
-    if (lv < 1 || best < 0 || best > 6 || raids < 0) fail('bad_save');
+    if (lv < 1 || best < 0 || best > 11 || raids < 0) fail('bad_save');
     const has = db.prepare('SELECT 1 x FROM saves WHERE user_id=?').get(req.uid), prev = q.user.get(req.uid);
     // грубая защита рейтинга: нельзя «перепрыгнуть» уровень или число рейдов
     if (has ? (lv > prev.lv + 5 || raids > prev.raids + 3) : (lv > 60 || raids > 500)) fail('suspicious', 409);
@@ -138,6 +139,7 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     const ev = getEvent(db), b = getBoss(db);
     return {
       announce: ev.announce, xpMul: ev.xpMul,
+      online: db.prepare('SELECT COUNT(*) n FROM users WHERE seen>?').get(Date.now() - 45000).n,
       gifts: db.prepare('SELECT COUNT(*) n FROM gifts WHERE user_id=? AND claimed=0').get(req.uid).n,
       chatMax: db.prepare('SELECT COALESCE(MAX(id),0) m FROM chat WHERE deleted=0').get().m,
       crates: getCrates(db).map(({ id, p, w }) => ({ id, p, w })),
@@ -149,13 +151,31 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
   app.get('/api/boss', wrap((req) => bossState(db, req.uid)));
   app.post('/api/boss/hit', wrap((req) => hitBoss(db, req.uid)));
 
+  // ---------------- Профиль игрока ----------------
+  app.get('/api/profile', wrap((req) => {
+    const id = Number(req.query.id) || req.uid, u = q.user.get(id);
+    if (!u || u.banned) fail('no_user', 404);
+    const sv = db.prepare('SELECT data FROM saves WHERE user_id=?').get(id), S = sv ? JSON.parse(sv.data) : {};
+    const items = Array.isArray(S.items) ? S.items : [], eq = S.eq || {}, cl = (n, a, b) => Math.min(b, Math.max(a, Number(n) | 0));
+    const slot = (c) => {
+      const x = items.find((i) => i && i.id === eq[c]);
+      return x ? { em: String(x.em || '').slice(0, 4), name: String(x.name || '').slice(0, 60), r: cl(x.r, 0, 11), up: cl(x.up, 0, 999), fg: cl(x.fg, 0, 99), en: x.en ? String(x.en).slice(0, 20) : '',
+        s: Object.fromEntries(Object.entries(x.s && typeof x.s === 'object' ? x.s : {}).filter((e) => typeof e[1] === 'number').slice(0, 10)) } : null;
+    };
+    const pet = (Array.isArray(S.pets) ? S.pets : []).find((p) => p && p.id === S.pq);
+    return { id, name: u.name, lv: u.lv, raids: u.raids, best: u.best, me: id === req.uid, online: Date.now() - u.seen < 45000, seen: u.seen,
+      slots: { weapon: slot('weapon'), armor: slot('armor'), artifact: slot('artifact') }, pet: pet ? { k: cl(pet.k, 0, 7), r: cl(pet.r, 0, 11) } : null,
+      col: Math.min(500, Object.keys(S.col || {}).length), ach: Math.min(50, Object.keys(S.ach || {}).length), runes: Math.min(999, (S.runes || []).length), opened: cl(S.opened, 0, 1e9) };
+  }));
+
   // ---------------- Рейтинг ----------------
   const ORDER = { lv: 'lv DESC, xp DESC', raids: 'raids DESC, lv DESC', best: 'best DESC, lv DESC' };
   app.get('/api/rating', wrap((req) => {
     const by = ORDER[req.query.by] ? req.query.by : 'lv';
-    const rows = db.prepare(`SELECT id,name,lv,raids,best FROM users WHERE banned=0 AND id IN (SELECT user_id FROM saves) ORDER BY ${ORDER[by]} LIMIT 1000`).all();
+    const rows = db.prepare(`SELECT id,name,lv,raids,best,seen FROM users WHERE banned=0 AND id IN (SELECT user_id FROM saves) ORDER BY ${ORDER[by]} LIMIT 1000`).all();
     const me = rows.findIndex((r) => r.id === req.uid);
-    return { by, myRank: me < 0 ? null : me + 1, top: rows.slice(0, 50).map((r, i) => ({ rank: i + 1, name: r.name, lv: r.lv, raids: r.raids, best: r.best, me: r.id === req.uid })) };
+    const now = Date.now();
+    return { by, myRank: me < 0 ? null : me + 1, online: db.prepare('SELECT COUNT(*) n FROM users WHERE seen>?').get(now - 45000).n, top: rows.slice(0, 50).map((r, i) => ({ rank: i + 1, id: r.id, name: r.name, lv: r.lv, raids: r.raids, best: r.best, online: now - r.seen < 45000, me: r.id === req.uid })) };
   }));
 
   // ---------------- Общий чат (опрос раз в несколько секунд) ----------------
@@ -163,9 +183,10 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
   app.get('/api/chat', wrap((req) => {
     const after = Number(req.query.after) || 0;
     const rows = after
-      ? db.prepare('SELECT id,user_id,name,text,ts FROM chat WHERE id>? AND deleted=0 ORDER BY id LIMIT 100').all(after)
-      : db.prepare('SELECT * FROM (SELECT id,user_id,name,text,ts FROM chat WHERE deleted=0 ORDER BY id DESC LIMIT 50) ORDER BY id').all();
-    return { messages: rows.map((m) => ({ id: m.id, name: m.name, text: m.text, ts: m.ts, mine: m.user_id === req.uid })) };
+      ? db.prepare('SELECT c.id,c.user_id,c.name,c.text,c.ts,u.seen FROM chat c LEFT JOIN users u ON u.id=c.user_id WHERE c.id>? AND c.deleted=0 ORDER BY c.id LIMIT 100').all(after)
+      : db.prepare('SELECT * FROM (SELECT c.id,c.user_id,c.name,c.text,c.ts,u.seen FROM chat c LEFT JOIN users u ON u.id=c.user_id WHERE c.deleted=0 ORDER BY c.id DESC LIMIT 50) ORDER BY id').all();
+    const now = Date.now();
+    return { messages: rows.map((m) => ({ id: m.id, uid: m.user_id, name: m.name, text: m.text, ts: m.ts, mine: m.user_id === req.uid, online: now - (m.seen || 0) < 45000 })) };
   }));
   app.post('/api/chat', wrap((req) => db.transaction(() => {
     const text = String(req.body.text || '').replace(/\s+/g, ' ').trim();
