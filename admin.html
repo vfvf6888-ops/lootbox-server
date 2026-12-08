@@ -6,6 +6,12 @@ button.g{background:#444}pre{white-space:pre-wrap;font-size:11px;opacity:.8}tabl
 <h3>🛠 Админка</h3><div class="c" id="st">Загрузка…</div>
 <div class="c"><b>📢 Событие / объявление для всех игроков</b><br><input id="an" placeholder="Текст объявления" size="34"><br>Множитель опыта ×<input id="xm" value="1" size="3"><button onclick="ev()">Применить</button></div>
 <div class="c"><b>🎁 Выдать подарок</b> (игрок получит при следующем входе)<br><input id="gu" placeholder="ID игрока" size="12"><input id="gc" placeholder="монеты" size="7"><input id="gs" placeholder="осколки" size="7"><br><input id="gn" placeholder="Сообщение" size="26"><button onclick="grant()">Выдать</button><br><button class="g" onclick="ban(1)">Бан</button><button class="g" onclick="ban(0)">Разбан</button><input id="mm" value="30" size="3">мин <button class="g" onclick="mute()">Заглушить в чате</button></div>
+<div class="c"><b>🎒 Выдать предмет</b> (игрок получит его при входе или в течение 15 секунд)<br>
+Кому: <select id="it_t" onchange="$('it_id').style.display=this.value==='id'?'':'none'"><option value="me">Мне</option><option value="id">Игроку по ID</option><option value="all">Всем игрокам</option></select><input id="it_id" placeholder="ID игрока" size="12" style="display:none"><br>
+<select id="it_cat" onchange="fillBase()"><option value="weapon">Оружие</option><option value="armor">Броня</option><option value="artifact">Артефакт</option></select><select id="it_b"></select><select id="it_r"></select><br>
+<input id="it_n" placeholder="Название (необязательно)" size="26"><input id="it_pw" placeholder="сила (авто)" size="9"><input id="it_q" value="1" size="2" title="количество"> шт.<br>
+Свои характеристики (необязательно): <input id="s_phys" placeholder="⚔️ физ" size="5"><input id="s_mag" placeholder="🔮 маг" size="5"><input id="s_pd" placeholder="🛡️ защ" size="5"><input id="s_md" placeholder="🧿 м.защ" size="5"><input id="s_hp" placeholder="❤️ хп" size="5"><input id="s_crit" placeholder="🎯 крит%" size="5"><input id="s_wt" placeholder="🪨 вес" size="5"><input id="s_lk" placeholder="🍀 удача" size="5"><br>
+<input id="it_note" placeholder="Сообщение игроку" size="26"><button onclick="giveItem()">Выдать предмет</button></div>
 <div class="c"><b>👥 Игроки</b> <input id="ps" placeholder="ID или имя" size="14"><button onclick="players()">Найти</button><table id="pl"></table></div>
 <div class="c"><b>💬 Чат (последние сообщения)</b><div id="ch"></div></div>
 <div class="c"><b>📦 Ящик: цена и шансы (7 чисел: от обычного до уникального)</b><br><select id="cs"></select><input id="cp" placeholder="цена" size="7"><br><input id="cw" size="30"><button onclick="saveCrate()">Сохранить</button></div>
@@ -14,7 +20,8 @@ button.g{background:#444}pre{white-space:pre-wrap;font-size:11px;opacity:.8}tabl
 <div class="c"><b>Последние действия</b><pre id="lg"></pre></div>
 <script>
 const tg=window.Telegram?.WebApp;tg?.ready();
-const AUTH=tg?.initData?{Authorization:'tma '+tg.initData}:{'X-Dev-User':'1'};
+const INIT=(()=>{try{if(tg&&tg.initData)return tg.initData;const h=new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');if(h){sessionStorage.setItem('tgInit',h);return h}return sessionStorage.getItem('tgInit')||''}catch(e){return ''}})();
+const AUTH=INIT?{Authorization:'tma '+INIT}:{'X-Dev-User':'1'};
 const $=id=>document.getElementById(id);let CR=[];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(p,b){const r=await fetch(p,{method:b?'POST':'GET',headers:{...AUTH,'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});const j=await r.json();if(!r.ok){alert(j.error);throw 0}return j}
@@ -36,5 +43,13 @@ async function bc(){const j=await api('/admin/api/broadcast',{text:$('bt').value
 async function bossInfo(){const j=await api('/admin/api/boss');const b=j.boss;$('bst').textContent=b?`${b.emoji} ${b.name}: ${b.hp}/${b.maxHp} (${b.status})`:'нет активного';}
 async function bossGo(){await api('/admin/api/boss/spawn',{name:$('bn').value,emoji:$('be').value,hp:+$('bh').value,minutes:+$('bm').value,rewardCoins:+$('brc').value,rewardShards:+$('brs').value});bossInfo();alert('Босс запущен')}
 async function bossStop(){await api('/admin/api/boss/stop',{});bossInfo()}
+const BASES={weapon:['Меч','Топор','Лук','Посох','Молот','Копьё','Кинжал','Арбалет'],armor:['Шлем','Доспех','Щит','Перчатки','Сапоги','Плащ'],artifact:['Амулет','Кольцо','Кристалл','Свиток','Реликвия','Корона']};
+const RAR=['Обычный','Необычный','Редкий','Эпический','Легендарный','Мифический','Древний','Божественный','Космический','Вечный','Уникальный','Ультимативный'];
+function fillBase(){$('it_b').innerHTML=BASES[$('it_cat').value].map(b=>`<option>${b}</option>`).join('')}
+$('it_r').innerHTML=RAR.map((n,i)=>`<option value="${i}">${n}</option>`).join('');fillBase();
+async function giveItem(){const t=$('it_t').value,s={};['phys','mag','pd','md','hp','crit','wt','lk'].forEach(k=>{const v=$('s_'+k).value;if(v!=='')s[k]=+v});
+ const body={target:t==='id'?+$('it_id').value:t,qty:+$('it_q').value||1,note:$('it_note').value,item:{cat:$('it_cat').value,base:$('it_b').value,r:+$('it_r').value,name:$('it_n').value,pw:+$('it_pw').value||0,s}};
+ if(t==='all'&&!confirm('Выдать предмет ВСЕМ игрокам?'))return;
+ const j=await api('/admin/api/giftitem',body);alert('Готово: получателей '+j.recipients+', по '+j.qty+' шт. Предмет: '+j.item.name)}
 load();bossInfo();
 </script></body></html>

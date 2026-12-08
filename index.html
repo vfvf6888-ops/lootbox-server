@@ -118,9 +118,6 @@ const CR=[
  {id:"c4",t:"artifact",n:"Ящик бесконечности",e:"📿",p:80000,w:T4},
  {id:"r1",t:"artifact",n:"Ящик колец",e:"💍",p:1200,w:W2,b:["Кольцо", "Амулет"]},
  {id:"r2",t:"artifact",n:"Ящик реликвий",e:"👑",p:1200,w:W2,b:["Корона", "Реликвия", "Свиток", "Кристалл"]},
- {id:"x1",t:"rune",n:"Ящик рун",e:"💎",p:2000,w:[55,28,12,4,1]},
- {id:"x2",t:"rune",n:"Золотой ящик рун",e:"🔷",p:15000,w:[10,35,35,16,4]},
- {id:"x3",t:"rune",n:"Мифический ящик рун",e:"🔶",p:100000,w:[0,10,35,40,15]},
  {id:"e1",t:"pet",n:"Яйцо питомца",e:"🥚",p:500,w:E1},
  {id:"e2",t:"pet",n:"Золотое яйцо",e:"🪩",p:3000,w:E2},
  {id:"e3",t:"pet",n:"Яйцо дракона",e:"🐲",p:20000,w:E3},
@@ -130,7 +127,7 @@ const applyTheme=()=>{document.documentElement.dataset.theme=S.theme||"dark"};
 const isEq=id=>Object.values(S.eq).includes(id);
 const eqIt=c=>S.items.find(x=>x.id===S.eq[c]);
 function hero0(){const w=eqIt("weapon"),a=eqIt("armor"),r=eqIt("artifact"),g=k=>[w,a,r].reduce((t,x)=>t+(x&&es(x)[k]||0),0),wt=g("wt"),L=S.lv-1;
- return{phys:5+g("phys")+2*L,mag:g("mag")+L,pd:g("pd")+L,md:g("md")+L,hp:100+g("hp")+12*L,crit:5+g("crit"),lk:g("lk"),wt,dodge:Math.max(0,Math.round(25-wt*1.2)),parry:25+(a&&a.name.startsWith("Щит")?25:0),sp:w?BI[w.name.split(" «")[0]][2]:"fist"}}
+ return{phys:5+g("phys")+2*L,mag:g("mag")+L,pd:g("pd")+L,md:g("md")+L,hp:100+g("hp")+12*L,crit:5+g("crit"),lk:g("lk"),wt,dodge:Math.max(0,Math.round(25-wt*1.2)),parry:25+(a&&a.name.startsWith("Щит")?25:0),sp:w?((BI[bsn(w)]||[])[2]||"fist"):"fist"}}
 function heroCard(){const h=hero();return `<div class="card" style="text-align:left;margin-bottom:8px"><b>🧙 Герой · ур. ${S.lv}</b> <span class="sm">${S.xp}/${xpNeed(S.lv)} XP</span>${bar(S.xp,xpNeed(S.lv),"var(--ac)")} <div class="sm">⚔️ ${h.phys} · 🔮 ${h.mag} · 🛡️ ${h.pd} · 🧿 ${h.md} · ❤️ ${h.hp} · 🎯 ${h.crit}%<br>🪨 вес ${h.wt} (уклонение ${h.dodge}%) · парирование ${h.parry}%<br>✨ ${SP[h.sp][0]}${h.pet?`<br>🐾 ${h.pet}`:""}${h.lk?` · 🍀 ${h.lk}`:""}</div><div class="row" style="margin-bottom:0">`+Object.keys(CATS).map(k=>{const i=eqIt(k);return `<div class="sm" style="flex:1;border:2px dashed ${i?R[i.r].c:"var(--bd)"};border-radius:8px;padding:5px;text-align:center">${i?i.em+" "+i.pw:CATS[k].ic+" пусто"}</div>`}).join("")+`</div></div>`}
 function equip(id){const x=S.items.find(i=>i.id===id);if(!x)return;if(S.eq[x.cat]===id)delete S.eq[x.cat];else S.eq[x.cat]=id;save()}
 const LOC=[
@@ -154,13 +151,13 @@ pierce:["Пронзание","180% урона, игнор всей защиты"
 poison:["Ядовитый укол","80% урона + яд на 3 хода",()=>{const d=hit(.8,{},"Укол");B.pois=3;B.pd=Math.max(1,Math.round(d*.6))}],
 snipe:["Меткий выстрел","220% урона, всегда крит",()=>hit(2.2,{crit:true},"Выстрел")],
 fist:["Мощный удар","150% урона (нет оружия)",()=>hit(1.5,{},"Мощный удар")]};
-function fix(it){try{S.col[it.name.split(' «')[0]+'|'+it.r]=1}catch(e){}if(it.s)return it;const bn=it.name.split(" «")[0],b=BI[bn]||[0,1],mf=b[0],wt=b[1],p=it.pw,s={};
+function fix(it){try{if(!it.custom)S.col[it.name.split(' «')[0]+'|'+it.r]=1}catch(e){}if(it.s)return it;const bn=bsn(it),b=BI[bn]||[0,1],mf=b[0],wt=b[1],p=it.pw,s={};
  s.wt=it.cat==="artifact"?1:Math.max(1,Math.round(wt*(.8+Math.random()*.4)));
  if(it.cat==="weapon"){s.phys=Math.round(p*(1-mf));s.mag=Math.round(p*mf);s.crit=Math.round((bn==="Кинжал"?15:/Лук|Арбалет/.test(bn)?9:3)+it.r*1.5)}
  else if(it.cat==="armor"){s.pd=Math.round(p*(1-mf));s.md=Math.round(p*mf);s.hp=Math.round(p*wt*.1)}
  else{s.hp=Math.round(p*2.5);s.md=Math.round(p*.4);s.mag=Math.round(p*.3);s.crit=Math.round(2+it.r*1.5)}
  it.s=s;return it}
-const stl=x=>Object.entries(x.s).filter(e=>e[1]).map(e=>SI[e[0]]+e[1]+(e[0]==="crit"?"%":"")).join(" ")+(x.up?" 🚀×"+x.up:"")+(x.fg?" 🔨+"+x.fg:"")+(x.en?"<br>🪄 «"+x.en+"»":"")+(rOf(x.id)?"<br>💎 "+RN[rOf(x.id).r]+" +"+runeEff(rOf(x.id)).toFixed(1)+"%":"")+(x.cat==="weapon"?"<br>✨ "+SP[BI[x.name.split(" «")[0]][2]][0]:"");
+const stl=x=>Object.entries(x.s).filter(e=>e[1]).map(e=>SI[e[0]]+e[1]+(e[0]==="crit"?"%":"")).join(" ")+(x.up?" 🚀×"+x.up:"")+(x.fg?" 🔨+"+x.fg:"")+(x.en?"<br>🪄 «"+x.en+"»":"")+(rOf(x.id)?"<br>💎 "+RN[rOf(x.id).r]+" +"+runeEff(rOf(x.id)).toFixed(1)+"%":"")+(x.cat==="weapon"?"<br>✨ "+SP[(BI[bsn(x)]||[])[2]||"fist"][0]:"");
 function hit(mul,o,lb){const h=hero(),m=B.m,rn=()=>.85+Math.random()*.3,ig=1-(o.ign||0);
  let p=Math.max(0,h.phys*mul*rn()-m.def*.5*ig),g=h.mag>0?Math.max(0,h.mag*mul*rn()-m.def*.3*ig):0;
  const c=o.crit||Math.random()*100<h.crit,d=Math.max(1,Math.round((p+g)*(c?1.6:1)));
@@ -289,7 +286,7 @@ function raidR(v){
  <div class="sm" style="margin-top:10px;min-height:90px">${B.log.join("<br>")}</div>
  <div class="sm">✨ ${SP[h.sp][0]}: ${SP[h.sp][1]}</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px"><button class="btn" data-a="at">⚔️ Атака</button><button class="btn" data-a="sp" ${B.cd?"disabled":""}>✨ ${SP[h.sp][0]}${B.cd?` (${B.cd})`:""}</button><button class="btn" data-a="gd">🛡 Защита</button><button class="btn" data-a="su" ${B.rage<100?"disabled":""}>⚡ Супер-атака</button><button class="btn g" data-a="po" ${B.pot?"":"disabled"}>🧪 Зелье (${B.pot})</button><button class="btn g" id="au">${T?"⏸ Стоп":"▶ Авто"}</button></div><button class="btn g" id="fl" style="width:100%;margin-top:6px">Бежать</button></div>`;
  v.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>act(b.dataset.a));$("au").onclick=()=>{if(T)stopAuto();else T=setInterval(autoStep,700);render()};$("fl").onclick=()=>{stopAuto();B=null;render()}}
-function setR(v){v.innerHTML=`<div class="card"><b>🎨 Тема</b><div class="sm">Все темы бесплатны</div><div class="grid" style="margin-top:8px">`+THEMES.map(t=>`<button class="card" data-th="${t[0]}" style="display:flex;align-items:center;gap:8px;border:2px solid ${S.theme===t[0]?"var(--ac)":"var(--bd)"}"><span style="width:22px;height:22px;border-radius:50%;background:${t[2]};border:1px solid var(--mu)"></span>${t[1]}</button>`).join("")+`</div></div><div class="card" style="margin-top:10px"><b>⛶ Экран</b> <span class="sm">${window.Telegram&&Telegram.WebApp&&Telegram.WebApp.initData?Telegram.WebApp.platform+' · API '+Telegram.WebApp.version:'открыто не в Telegram'}</span><div style="margin-top:8px"><button class="btn g" onclick="tgFs()">Полный экран / обычный</button></div></div><div class="card" style="margin-top:10px"><b>⚠️ Данные</b><div style="margin-top:8px"><button id="rs" class="btn g">Сбросить прогресс</button></div></div>`;
+function setR(v){v.innerHTML=`<div class="card"><b>🎨 Тема</b><div class="sm">Все темы бесплатны</div><div class="grid" style="margin-top:8px">`+THEMES.map(t=>`<button class="card" data-th="${t[0]}" style="display:flex;align-items:center;gap:8px;border:2px solid ${S.theme===t[0]?"var(--ac)":"var(--bd)"}"><span style="width:22px;height:22px;border-radius:50%;background:${t[2]};border:1px solid var(--mu)"></span>${t[1]}</button>`).join("")+`</div></div><div class="card" style="margin-top:10px"><b>⛶ Экран</b> <span class="sm">${window.Telegram&&Telegram.WebApp&&Telegram.WebApp.initData?Telegram.WebApp.platform+' · API '+Telegram.WebApp.version:(typeof INIT!=='undefined'&&INIT?'Telegram открыт, но скрипт telegram.org не загрузился (полный экран недоступен)':'открыто не в Telegram')}</span><div style="margin-top:8px"><button class="btn g" onclick="tgFs()">Полный экран / обычный</button></div></div><div class="card" style="margin-top:10px"><b>⚠️ Данные</b><div style="margin-top:8px"><button id="rs" class="btn g">Сбросить прогресс</button></div></div>`;
  v.querySelectorAll("[data-th]").forEach(b=>b.onclick=()=>{S.theme=b.dataset.th;save();render()});
  $("rs").onclick=()=>{const b=$("rs");if(b.dataset.c){const th=S.theme;S=D();S.theme=th;B=null;save();render()}else{b.dataset.c=1;b.textContent="Нажмите ещё раз для подтверждения"}}}
 const KEY="lootbox_v1";
@@ -309,7 +306,7 @@ function gen(c){
  return fix({id:S.seq++,cat,em:b[1],name:nm,r:ri,pw});
 }
 function open(c){
- if(c.t==="pet")return hatch(c);if(c.t==="rune")return runeBuy(c);if(busy||S.coins<c.p)return;busy=true;S.coins-=c.p;S.opened++;addXp(3);
+ if(c.t==="pet")return hatch(c);if(busy||S.coins<c.p)return;busy=true;S.coins-=c.p;S.opened++;addXp(3);
  const it=gen(c);S.items.push(it);if(it.r>S.best)S.best=it.r;save();head();
  const m=$("modal");m.style.borderColor="var(--bd)";m.innerHTML=`<div class="shake">${c.e}</div><div class="sm">Открываем…</div>`;$("ov").classList.add("on");
  setTimeout(()=>{const r=R[it.r];m.style.borderColor=r.c;m.innerHTML=`<div class="big pop">${it.em}</div>
@@ -330,13 +327,13 @@ function subs(list,cur,key){return `<div class="sub">${list.map(s=>`<button clas
 function render(){
  applyTheme();head();tabsR();const v=$("view");if(tab!=="raid")stopAuto();if(tab!=="up"&&RK&&RK.on)rkOut();if(tab==="up")return upR(v);if(tab==="raid")return raidR(v);if(tab!=="world")stopChat();if(tab==="world")return worldR(v);if(tab==="set")return setR(v);
  if(tab==="crates"){
-  const L=[["all","🎲 Общие"],["weapon","⚔️ Оружие"],["armor","🛡️ Броня"],["artifact","🔮 Артефакты"],["rune","💎 Руны"],["pet","🐾 Питомцы"]];
+  const L=[["all","🎲 Общие"],["weapon","⚔️ Оружие"],["armor","🛡️ Броня"],["artifact","🔮 Артефакты"],["pet","🐾 Питомцы"]];
   v.innerHTML=subs(L,csub,"cs")+`<div class="grid">`+CR.filter(c=>c.t===csub).map(c=>`<div class="card crate"><div class="em">${c.e}</div><h3>${c.n}</h3>
    <div class="chips">${c.w.map((w,i)=>w>0?`<span class="chip" title="${(c.t==="rune"?RNO:R)[i].n} ${w}%" style="background:${(c.t==="rune"?RNO:R)[i].c}"></span>`:"").join("")}</div>
    <div class="sm">до ${(c.t==="rune"?RNO:R)[c.w.map((w,i)=>w>0?i:-1).reduce((a,b)=>Math.max(a,b))].n}</div>
-   <button class="btn" style="margin-top:8px;width:100%" data-o="${c.id}" ${S.coins<c.p?"disabled":""}>${c.p} 🪙</button></div>`).join("")+`</div>
+   <button class="btn" style="margin-top:8px;width:100%" data-o="${c.id}" ${S.coins<c.p?"disabled":""}>${c.p} 🪙</button><div class="row" style="margin:6px 0 0;gap:4px"><button class="btn g" style="padding:6px" data-m="${c.id}:10" ${S.coins<c.p*10?"disabled":""}>×10</button><button class="btn g" style="padding:6px" data-m="${c.id}:50" ${S.coins<c.p*50?"disabled":""}>×50</button><button class="btn g" style="padding:6px" data-m="${c.id}:0" ${S.coins<c.p?"disabled":""}>Макс</button></div></div>`).join("")+`</div>
    <div class="sm" style="margin-top:12px">Цветные точки — какие редкости могут выпасть.</div>`;
-  v.querySelectorAll("[data-o]").forEach(b=>b.onclick=()=>open(CR.find(c=>c.id===b.dataset.o)));if(csub==="pet")petR(v);
+  v.querySelectorAll("[data-o]").forEach(b=>b.onclick=()=>open(CR.find(c=>c.id===b.dataset.o)));v.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{const [id,n]=b.dataset.m.split(":");openMany(CR.find(c=>c.id===id),+n)});if(csub==="pet")petR(v);
  }else if(tab==="inv"){
   const L=[["all","Все"],...Object.entries(CATS).map(([k,c])=>[k,c.ic+" "+c.n])];
   const F=[[-1,"Любые"],...R.map((r,i)=>[i,r.n])];
@@ -360,9 +357,10 @@ $("bonus").onclick=()=>{const w=S.bonusAt+300000-Date.now();
  if(w>0)return toast(`Бонус через ${Math.ceil(w/1000)} с`);S.coins+=300;S.bonusAt=Date.now();save();toast("+300 🪙");render()};
 let pfId=null,onlineN=0,unread=false,chatSeen=null,lastBossId=null,cratesSig=null,bossT=null,bossCd=0,lastHit='',pulseT=null,pulseBusy=false,CFG={},cloudErr='',cloudReady=false,svT=null,wsub='rt',rby='lv',chatLast=0,chatT=null;
 const TGW=window.Telegram&&window.Telegram.WebApp,API=(window.GAME_API||'').replace(/\/$/,'');
-const online=()=>!!(API&&TGW&&TGW.initData);
+const INIT=(()=>{try{const w=window.Telegram&&window.Telegram.WebApp;if(w&&w.initData)return w.initData;const h=new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');if(h){sessionStorage.setItem('tgInit',h);return h}return sessionStorage.getItem('tgInit')||''}catch(e){return ''}})();
+const online=()=>!!(API&&INIT);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function sapi(path,body){const r=await fetch(API+path,{method:body?'POST':'GET',headers:{'Authorization':'tma '+TGW.initData,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({}));if(!r.ok){const er=new Error(j.error||('http '+r.status));er.data=j;throw er}return j}
+async function sapi(path,body){const r=await fetch(API+path,{method:body?'POST':'GET',headers:{'Authorization':'tma '+INIT,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({}));if(!r.ok){const er=new Error(j.error||('http '+r.status));er.data=j;throw er}return j}
 window.cloudSave=()=>{if(!online()||!cloudReady)return;clearTimeout(svT);svT=setTimeout(()=>sapi('/api/save',{data:S}).catch(()=>{}),3000)};
 async function cloudInit(){if(!online())return;
  try{const j=await sapi('/api/save');
@@ -371,7 +369,7 @@ async function cloudInit(){if(!online())return;
   cloudReady=true;
   CFG=await sapi('/api/config');(CFG.crates||[]).forEach(c=>{const x=CR.find(y=>y.id===c.id);if(x){x.p=c.p;x.w=c.w}});
   await new Promise(r=>setTimeout(r,300));const g=((await sapi('/api/gifts/claim',{}).catch(()=>({gifts:[]}))).gifts)||[];
-  if(g.length){let c=0,s=0;g.forEach(x=>{c+=x.coins;s+=x.shards});S.coins+=c;S.sh+=s;save();toast('🎁 Подарок: +'+c+'🪙 +'+s+'🔹')}
+  if(g.length)giveGifts(g);
   else if(CFG.announce)toast('📢 '+CFG.announce);
   if(!pulseT)pulseT=setInterval(pulse,15000);render()}catch(e){cloudErr=e.message;console.warn('server:',e.message)}}
 function stopChat(){clearInterval(chatT);chatT=null;clearInterval(bossT);bossT=null}
@@ -381,7 +379,7 @@ async function pollChat(){const box=$('cm');if(!box||tab!=='world'){stopChat();r
   ms.forEach(m=>{chatLast=Math.max(chatLast,m.id);chatSeen=Math.max(chatSeen||0,m.id);const d=document.createElement('div');d.style.margin='3px 0';d.innerHTML=`<i style='color:${m.online?'#3c3':'#888'};font-style:normal'>●</i> <b style='cursor:pointer;color:${m.mine?'var(--ac)':'var(--tx)'}'>${esc(m.name)}</b>: ${esc(m.text)}`;d.querySelector('b').onclick=()=>openProfile(m.uid);box.appendChild(d)});
   if(near)box.scrollTop=box.scrollHeight}catch(e){if(!box.dataset.e){box.dataset.e=1;box.insertAdjacentHTML('beforeend','<div class="sm">⚠ Чат не загрузился: '+esc(e.message)+'</div>')}}}
 const fmtT=ms=>{const s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
-async function applyGifts(){const g=((await sapi('/api/gifts/claim',{}).catch(()=>({gifts:[]}))).gifts)||[];if(!g.length)return;let c=0,s=0;g.forEach(x=>{c+=x.coins;s+=x.shards;if(/Награда за босса/.test(x.note||''))S.cnt.bk=(S.cnt.bk||0)+1});S.coins+=c;S.sh+=s;save();head();toast('🎁 '+(g[0].note||'Подарок')+': +'+c+'🪙'+(s?' +'+s+'🔹':''))}
+async function applyGifts(){const g=((await sapi('/api/gifts/claim',{}).catch(()=>({gifts:[]}))).gifts)||[];if(!g.length)return;giveGifts(g)}
 async function pulse(){if(!online()||!cloudReady||pulseBusy)return;pulseBusy=true;
  try{const p=await sapi('/api/pulse');
   if(p.announce!==(CFG.announce||'')){CFG.announce=p.announce;if(p.announce)toast('📢 '+p.announce)}CFG.xpMul=p.xpMul;onlineN=p.online||0;
@@ -409,9 +407,6 @@ const ACH=[['🟠','Первый легендарный',()=>maxR()>=4],['🔴',
 const maxR=()=>Math.max(S.best||0,...Object.keys(S.col).map(k=>+k.split('|')[1]));
 function achCheck(){ACH.forEach((a,i)=>{if(!S.ach[i]&&a[2]()){S.ach[i]=1;toast('🏆 Достижение: '+a[1])}})}
 const runeVal=ru=>Math.round([50,200,800,3000,12000][ru.r]*(1+(ru.lv-1)*.5));
-function runeBuy(c){if(busy||S.coins<c.p)return;busy=true;S.coins-=c.p;const ru={id:S.seq++,t:pick(RTY)[0],r:roll(c.w),lv:1,to:0};S.runes.push(ru);addXp(3);save();head();
- const m=$('modal'),ti=RTY.find(t=>t[0]===ru.t);m.style.borderColor='var(--bd)';m.innerHTML=`<div class='shake'>${c.e}</div><div class='sm'>Открываем…</div>`;$('ov').classList.add('on');
- setTimeout(()=>{m.style.borderColor=RC[ru.r];m.innerHTML=`<div class='big pop'>${ti[1]}💎</div><div class='rt' style='color:${RC[ru.r]}'>${RN[ru.r]}</div><h3>Руна ${ti[2]}</h3><div class='sm'>+${runeEff(ru).toFixed(1)}% ${ti[3]} (1 ур.)</div><button class='btn' style='width:100%;margin-top:12px' id='ok'>Забрать</button>`;$('ok').onclick=close},1000)}
 let rcat='weapon';
 function ritualR(v,sb){const need=3,cost=3000,pool=S.items.filter(x=>x.cat===rcat&&x.r===10&&!isEq(x.id)),ult=ULT.find(u=>u.cat===rcat);
  v.innerHTML=sb+`<div class='card'><b>🕯 Ритуал Ультимативного предмета</b><div class='sm' style='margin:6px 0'>Принесите в жертву ${need} Уникальных предмета одной категории (не надетых) и ${cost} 🔹. Взамен вы получите Ультимативный предмет «${ult.n}». В ящиках Ультимативные предметы не выпадают.</div><div class='sub'>${Object.entries(CATS).map(([k,c])=>`<button class='${rcat===k?'on':''}' data-rc='${k}'>${c.ic} ${c.n}</button>`).join('')}</div><div class='sm'>Уникальных в категории: <b>${pool.length}</b> / ${need} · Осколки: <b>${S.sh}</b> / ${cost}</div><button class='btn' style='width:100%;margin-top:8px' id='ritb' ${pool.length<need||S.sh<cost?'disabled':''}>Провести ритуал</button></div>`;
@@ -439,7 +434,19 @@ function profileR(v,h){
   const dot=p.online?'<span style="color:#3c3">● в сети</span>':'<span style="color:#888">● не в сети'+(p.seen?' · '+ago(Date.now()-p.seen):'')+'</span>';
   const sl=c=>{const x=p.slots[c];return x?`<div class='card' style='margin:4px 0;border-color:${R[x.r].c}'><b>${esc(x.em)} ${esc(x.name)}</b><div class='rt' style='color:${R[x.r].c}'>${R[x.r].n}${x.up?' · 🚀×'+x.up:''}${x.fg?' · 🔨+'+x.fg:''}${x.en?' · 🪄 '+esc(x.en):''}</div><div class='sm'>${Object.entries(x.s).filter(q=>q[1]).map(q=>(SI[q[0]]||'')+Math.round(q[1])).join(' ')}</div></div>`:`<div class='sm' style='margin:4px 0'>${CATS[c].ic} пусто</div>`};
   e.innerHTML=`<div style='font-size:20px'><b>${esc(p.name)}</b>${p.me?' <span class="sm">(вы)</span>':''}</div><div class='sm'>${dot}</div><div style='margin-top:8px'>⭐ Уровень <b>${p.lv}</b> · ⚔️ Рейдов <b>${p.raids}</b> · 📦 Ящиков <b>${p.opened}</b></div><div>💎 Лучшая находка: <b style='color:${R[p.best].c}'>${R[p.best].n}</b></div><div>📚 Коллекция: <b>${p.col}</b> · 🏆 Достижений: <b>${p.ach}/${ACH.length}</b> · 🔮 Рун: <b>${p.runes}</b></div>${p.pet?`<div style='margin-top:8px'>🐾 <b>${PETS[p.pet.k][1]} ${PETS[p.pet.k][0]}</b> <span class='rt' style='color:${R[p.pet.r].c}'>${R[p.pet.r].n}</span> <span class='sm'>${PETS[p.pet.k][2].map(s=>PI[s]+'+'+Math.round(PB[s]*PM[p.pet.r])+(s==='luck'?'':'%')).join(' ')}</span></div>`:''}<div style='margin-top:8px'><b>Экипировка</b></div>${sl('weapon')}${sl('armor')}${sl('artifact')}`}).catch(err=>{const e=$('pfc');if(e)e.textContent='Не удалось загрузить: '+err.message})}
-function diagLine(){return `<div class='sm' style='margin:6px 0'>🟢 Онлайн: ${onlineN} · Сервер: ${esc(API||'адрес не задан в config.js')} · вход Telegram: ${TGW&&TGW.initData?'есть':'нет'} · синхронизация: ${cloudReady?'ок':'нет'}${cloudErr?' · ошибка: '+esc(cloudErr):''}</div>`}
+const bsn=it=>it.base||it.name.split(' «')[0];
+function giveGifts(g){let c=0,s=0,names=[];g.forEach(x=>{c+=x.coins||0;s+=x.shards||0;if(/Награда за босса/.test(x.note||''))S.cnt.bk=(S.cnt.bk||0)+1;
+  if(x.item){const it=fix({id:S.seq++,...x.item,custom:true});S.items.push(it);names.push(it.em+' '+it.name)}});
+ S.coins+=c;S.sh+=s;save();head();toast('🎁 '+(g[0].note||'Подарок')+(c?': +'+c+'🪙':'')+(s?' +'+s+'🔹':'')+(names.length?' · '+names.join(', '):''));if(tab==='inv')render()}
+function openMany(c,n){if(busy)return;const cap=Math.min(100,Math.floor(S.coins/c.p));n=n?Math.min(n,cap):cap;if(n<1)return;busy=true;S.coins-=c.p*n;
+ const got=[];for(let i=0;i<n;i++){if(c.t==='pet'){const ri=roll(c.w),k=Math.floor(Math.random()*PETS.length),p={id:S.seq++,k,r:ri};S.pets.push(p);got.push({r:ri,em:PETS[k][1],name:PETS[k][0],id:p.id})}else{const it=gen(c);S.items.push(it);if(it.r>S.best)S.best=it.r;got.push(it)}}
+ if(c.t!=='pet')S.opened+=n;addXp((c.t==='pet'?5:3)*n);save();head();
+ const cnt={};got.forEach(x=>cnt[x.r]=(cnt[x.r]||0)+1);const top=got.slice().sort((a,b)=>b.r-a.r).slice(0,5);
+ const m=$('modal');m.style.borderColor='var(--ac)';
+ m.innerHTML=`<h3 style='margin:0 0 4px'>Открыто: ${n} × ${c.e}</h3><div class='sm'>Потрачено ${(c.p*n).toLocaleString('ru')} 🪙</div><div style='margin:8px 0;max-height:30vh;overflow-y:auto;text-align:left'>`+Object.keys(cnt).map(Number).sort((a,b)=>b-a).map(r=>`<div style='display:flex;justify-content:space-between'><span class='rt' style='color:${R[r].c}'>${R[r].n}</span><b>${cnt[r]}</b></div>`).join('')+`</div><div class='sm' style='text-align:left'><b>Лучшее:</b><br>`+top.map(x=>`<span style='color:${R[x.r].c}'>${x.em} ${esc(x.name)}</span>`).join('<br>')+`</div><div class='row'><button class='btn' id='ok'>Забрать</button>${c.t==='pet'?'':`<button class='btn g' id='sl2'>Продать до «Необычного»</button>`}</div>`;
+ $('ov').classList.add('on');$('ok').onclick=close;
+ const s2=$('sl2');if(s2)s2.onclick=()=>{let g=0;got.filter(x=>x.r<=1&&!isEq(x.id)).forEach(x=>{const i=S.items.findIndex(y=>y.id===x.id);if(i>=0){g+=R[x.r].v;S.items.splice(i,1)}});S.coins+=g;save();toast('+'+g+' 🪙');close()}}
+function diagLine(){return `<div class='sm' style='margin:6px 0'>🟢 Онлайн: ${onlineN} · Сервер: ${esc(API||'адрес не задан в config.js')} · вход Telegram: ${INIT?'есть':'нет — откройте игру через бота (кнопка «Играть»)'} · синхронизация: ${cloudReady?'ок':'нет'}${cloudErr?' · ошибка: '+esc(cloudErr):''}</div>`}
 function worldR(v){if(online()&&!cloudReady)cloudInit();
  const L=[['rt','🏆 Рейтинг'],['ch','💬 Чат'],['bs','🐉 Босс'],['pf','👤 Профиль']],bindW=()=>v.querySelectorAll('.sub [data-k]').forEach(b=>b.onclick=()=>{wsub=b.dataset.v;pfId=null;render()});
  let h=(CFG.announce?`<div class='card' style='margin-bottom:8px'>📢 ${esc(CFG.announce)}${CFG.xpMul>1?' · опыт ×'+CFG.xpMul:''}</div>`:'')+subs(L,wsub,'ws')+diagLine();

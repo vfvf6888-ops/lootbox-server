@@ -20,6 +20,7 @@ export function openDb(file) {
   for (const c of ['raids INTEGER DEFAULT 0', 'best INTEGER DEFAULT 0', 'muted_until INTEGER DEFAULT 0', 'chat_at INTEGER DEFAULT 0', 'boss_at INTEGER DEFAULT 0', 'seen INTEGER DEFAULT 0']) {
     try { db.exec('ALTER TABLE users ADD COLUMN ' + c); } catch { /* колонка уже есть */ }
   }
+  try { db.exec('ALTER TABLE gifts ADD COLUMN item TEXT'); } catch { /* уже есть */ }
   return db;
 }
 

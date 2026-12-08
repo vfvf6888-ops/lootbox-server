@@ -1,6 +1,7 @@
 import express from 'express';
 import { verifyInitData } from './auth.js';
 import { genItem, R, SHARDS, xpNeed } from './game.js';
+import { buildCustomItem } from './items.js';
 import { bossState, hitBoss, spawnBoss, stopBoss, getBoss, finalize } from './boss.js';
 import { getCrates, setCrateOverride, logAct, getEvent, setEvent } from './db.js';
 
@@ -128,7 +129,7 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     return { ok: true };
   }));
   app.post('/api/gifts/claim', wrap((req) => db.transaction(() => {
-    const g = db.prepare('SELECT id,coins,shards,note FROM gifts WHERE user_id=? AND claimed=0').all(req.uid);
+    const g = db.prepare('SELECT id,coins,shards,note,item FROM gifts WHERE user_id=? AND claimed=0').all(req.uid).map((x) => ({ ...x, item: x.item ? JSON.parse(x.item) : undefined }));
     db.prepare('UPDATE gifts SET claimed=1 WHERE user_id=? AND claimed=0').run(req.uid);
     return { gifts: g };
   })()));
@@ -231,6 +232,18 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     setCrateOverride(db, id, patch);
     logAct(db, req.uid, 'admin_crate', { id, ...patch });
     return { crates: getCrates(db) };
+  }));
+  // Подарок-предмет: себе ('me'), одному игроку (его ID) или всем ('all')
+  app.post('/admin/api/giftitem', wrap((req) => {
+    const { target, qty = 1, note } = req.body, proto = buildCustomItem(req.body.item || {});
+    let ids;
+    if (target === 'all') ids = db.prepare('SELECT id FROM users WHERE banned=0').all().map((r) => r.id);
+    else { const id = target === 'me' ? req.uid : Number(target); if (!q.user.get(id)) fail('no_user', 404); ids = [id]; }
+    const n = Math.max(1, Math.min(20, Math.trunc(qty) || 1)), js = JSON.stringify(proto), now = Date.now();
+    const nt = String(note || 'Подарок от администрации').slice(0, 80), ins = db.prepare('INSERT INTO gifts(user_id,coins,shards,note,item,created_at) VALUES(?,?,?,?,?,?)');
+    db.transaction(() => { for (const id of ids) for (let i = 0; i < n; i++) ins.run(id, 0, 0, nt, js, now); })();
+    logAct(db, req.uid, 'admin_giftitem', { target: String(target), name: proto.name, r: proto.r, qty: n, recipients: ids.length });
+    return { recipients: ids.length, qty: n, item: proto };
   }));
   app.get('/admin/api/players', wrap((req) => {
     const s = String(req.query.search || '').trim(), like = `%${s}%`;
