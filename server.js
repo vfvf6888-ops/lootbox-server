@@ -2,10 +2,13 @@ import express from 'express';
 import { verifyInitData } from './auth.js';
 import { genItem, R, SHARDS, xpNeed } from './game.js';
 import { buildCustomItem } from './items.js';
+import { heroStats, heroPower } from './hero.js';
+import { simulate, eloDelta, PVP_COOLDOWN_MS } from './pvp.js';
+import { SKUS, grantProducts } from './shop.js';
 import { bossState, hitBoss, spawnBoss, stopBoss, getBoss, finalize } from './boss.js';
 import { getCrates, setCrateOverride, logAct, getEvent, setEvent } from './db.js';
 
-export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false, broadcast = async () => 0, allowOrigin = '*' }) {
+export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false, broadcast = async () => 0, allowOrigin = '*', invoices = null, onChange = () => {} }) {
   const app = express();
   app.use((req, res, next) => { // CORS: игра может лежать на другом домене (Hugging Face)
     res.set({ 'Access-Control-Allow-Origin': allowOrigin, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Dev-User', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Max-Age': '86400' });
@@ -108,7 +111,7 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
   })()));
 
   // ---------------- Облачное сохранение, настройки, подарки ----------------
-  app.get('/api/config', wrap(() => ({ crates: getCrates(db).map(({ id, p, w }) => ({ id, p, w })), ...getEvent(db), serverTime: Date.now() })));
+  app.get('/api/config', wrap((req) => ({ crates: getCrates(db).map(({ id, p, w }) => ({ id, p, w })), ...getEvent(db), vipUntil: q.user.get(req.uid).vip_until, serverTime: Date.now() })));
 
   app.get('/api/save', wrap((req) => {
     const r = db.prepare('SELECT data FROM saves WHERE user_id=?').get(req.uid);
@@ -121,15 +124,15 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     if (lv < 1 || best < 0 || best > 11 || raids < 0) fail('bad_save');
     const has = db.prepare('SELECT 1 x FROM saves WHERE user_id=?').get(req.uid), prev = q.user.get(req.uid);
     // грубая защита рейтинга: нельзя «перепрыгнуть» уровень или число рейдов
-    if (has ? (lv > prev.lv + 5 || raids > prev.raids + 3) : (lv > 60 || raids > 500)) fail('suspicious', 409);
+    if (has ? (lv > prev.lv + 25 || raids > prev.raids + 5) : (lv > 60 || raids > 500)) fail('suspicious', 409);
     const json = JSON.stringify(d);
     if (json.length > 900000) fail('too_big');
     db.prepare('INSERT INTO saves(user_id,data,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at').run(req.uid, json, Date.now());
-    db.prepare('UPDATE users SET lv=?, xp=?, raids=?, best=? WHERE id=?').run(lv, Math.max(0, Math.trunc(d.xp) || 0), raids, best, req.uid);
+    db.prepare('UPDATE users SET lv=?, xp=?, raids=?, best=?, power=? WHERE id=?').run(lv, Math.max(0, Math.trunc(d.xp) || 0), raids, best, heroPower(heroStats(d)), req.uid);
     return { ok: true };
   }));
   app.post('/api/gifts/claim', wrap((req) => db.transaction(() => {
-    const g = db.prepare('SELECT id,coins,shards,note,item FROM gifts WHERE user_id=? AND claimed=0').all(req.uid).map((x) => ({ ...x, item: x.item ? JSON.parse(x.item) : undefined }));
+    const g = db.prepare('SELECT id,coins,shards,ins,dc,note,item FROM gifts WHERE user_id=? AND claimed=0').all(req.uid).map((x) => ({ ...x, item: x.item ? JSON.parse(x.item) : undefined }));
     db.prepare('UPDATE gifts SET claimed=1 WHERE user_id=? AND claimed=0').run(req.uid);
     return { gifts: g };
   })()));
@@ -139,7 +142,7 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     finalize(db);
     const ev = getEvent(db), b = getBoss(db);
     return {
-      announce: ev.announce, xpMul: ev.xpMul,
+      announce: ev.announce, xpMul: ev.xpMul, vipUntil: q.user.get(req.uid).vip_until,
       online: db.prepare('SELECT COUNT(*) n FROM users WHERE seen>?').get(Date.now() - 45000).n,
       gifts: db.prepare('SELECT COUNT(*) n FROM gifts WHERE user_id=? AND claimed=0').get(req.uid).n,
       chatMax: db.prepare('SELECT COALESCE(MAX(id),0) m FROM chat WHERE deleted=0').get().m,
@@ -151,6 +154,44 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
   // ---------------- Мировой босс ----------------
   app.get('/api/boss', wrap((req) => bossState(db, req.uid)));
   app.post('/api/boss/hit', wrap((req) => hitBoss(db, req.uid)));
+
+  // ---------------- ПвП ----------------
+  const pvpMe = (uid) => { const u = q.user.get(uid); return { pvp: u.pvp, w: u.pvp_w, l: u.pvp_l, power: u.power, left: Math.max(0, u.pvp_at + PVP_COOLDOWN_MS - Date.now()) }; };
+  app.get('/api/pvp/opponents', wrap((req) => {
+    const me = q.user.get(req.uid), now = Date.now();
+    const rows = db.prepare('SELECT id,name,lv,power,pvp,seen,vip_until FROM users WHERE id!=? AND banned=0 AND power>0 ORDER BY ABS(power-?) LIMIT 20').all(req.uid, me.power);
+    for (let i = rows.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rows[i], rows[j]] = [rows[j], rows[i]]; }
+    return { me: pvpMe(req.uid), opponents: rows.slice(0, 6).map((r) => ({ id: r.id, name: r.name, lv: r.lv, power: r.power, pvp: r.pvp, online: now - r.seen < 45000, vip: r.vip_until > now })) };
+  }));
+  app.post('/api/pvp/fight', wrap((req) => db.transaction(() => {
+    const now = Date.now(), me = q.user.get(req.uid), opp = q.user.get(Number(req.body.id));
+    if (!opp || opp.banned || opp.id === req.uid) fail('no_user', 404);
+    if (now - me.pvp_at < PVP_COOLDOWN_MS) throw Object.assign(new Error('cooldown'), { status: 429, extra: { left: me.pvp_at + PVP_COOLDOWN_MS - now } });
+    const sa = db.prepare('SELECT data FROM saves WHERE user_id=?').get(me.id), sb = db.prepare('SELECT data FROM saves WHERE user_id=?').get(opp.id);
+    if (!sa || !sb) fail('no_save');
+    const A = heroStats(JSON.parse(sa.data)), B = heroStats(JSON.parse(sb.data)), r = simulate(A, B);
+    const delta = eloDelta(me.pvp, opp.pvp, r.win), trophies = Math.max(0, me.pvp + delta);
+    db.prepare('UPDATE users SET pvp=?, pvp_w=pvp_w+?, pvp_l=pvp_l+?, pvp_at=? WHERE id=?').run(trophies, r.win ? 1 : 0, r.win ? 0 : 1, now, me.id);
+    const coins = r.win ? Math.round(400 * (1 + opp.lv / 4)) : 80;
+    grantProducts(db, me.id, { coins }, r.win ? `ПвП: победа над ${opp.name}` : `ПвП: поражение (${opp.name})`, now);
+    logAct(db, me.id, 'pvp', { opp: opp.id, win: r.win, delta });
+    return { win: r.win, delta, trophies, coins, log: r.log, maxA: r.maxA, maxB: r.maxB, me: { name: me.name }, opp: { name: opp.name, lv: opp.lv, vip: opp.vip_until > now } };
+  })()));
+
+  // ---------------- Магазин за Telegram Stars ----------------
+  app.get('/api/shop', wrap((req) => ({
+    enabled: !!invoices, vipUntil: q.user.get(req.uid).vip_until,
+    items: Object.entries(SKUS).map(([id, s]) => ({ id, emoji: s.emoji, title: s.title, desc: s.desc, stars: s.stars })),
+  })));
+  app.post('/api/shop/buy', async (req, res) => {
+    try {
+      if (!invoices) fail('shop_off', 503);
+      const sku = String(req.body.sku || '');
+      if (!SKUS[sku]) fail('no_sku', 404);
+      if (req.body.mode === 'chat') { await invoices.chat(req.uid, sku); return res.json({ sent: true }); }
+      res.json({ link: await invoices.link(req.uid, sku) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'invoice_failed' }); }
+  });
 
   // ---------------- Профиль игрока ----------------
   app.get('/api/profile', wrap((req) => {
@@ -165,18 +206,19 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     };
     const pet = (Array.isArray(S.pets) ? S.pets : []).find((p) => p && p.id === S.pq);
     return { id, name: u.name, lv: u.lv, raids: u.raids, best: u.best, me: id === req.uid, online: Date.now() - u.seen < 45000, seen: u.seen,
+      vip: u.vip_until > Date.now(), pvp: u.pvp, pvpW: u.pvp_w, pvpL: u.pvp_l,
       slots: { weapon: slot('weapon'), armor: slot('armor'), artifact: slot('artifact') }, pet: pet ? { k: cl(pet.k, 0, 7), r: cl(pet.r, 0, 11) } : null,
       col: Math.min(500, Object.keys(S.col || {}).length), ach: Math.min(50, Object.keys(S.ach || {}).length), runes: Math.min(999, (S.runes || []).length), opened: cl(S.opened, 0, 1e9) };
   }));
 
   // ---------------- Рейтинг ----------------
-  const ORDER = { lv: 'lv DESC, xp DESC', raids: 'raids DESC, lv DESC', best: 'best DESC, lv DESC' };
+  const ORDER = { lv: 'lv DESC, xp DESC', raids: 'raids DESC, lv DESC', best: 'best DESC, lv DESC', pvp: 'pvp DESC, lv DESC' };
   app.get('/api/rating', wrap((req) => {
     const by = ORDER[req.query.by] ? req.query.by : 'lv';
-    const rows = db.prepare(`SELECT id,name,lv,raids,best,seen FROM users WHERE banned=0 AND id IN (SELECT user_id FROM saves) ORDER BY ${ORDER[by]} LIMIT 1000`).all();
+    const rows = db.prepare(`SELECT id,name,lv,raids,best,seen,pvp,vip_until FROM users WHERE banned=0 AND id IN (SELECT user_id FROM saves) ORDER BY ${ORDER[by]} LIMIT 1000`).all();
     const me = rows.findIndex((r) => r.id === req.uid);
     const now = Date.now();
-    return { by, myRank: me < 0 ? null : me + 1, online: db.prepare('SELECT COUNT(*) n FROM users WHERE seen>?').get(now - 45000).n, top: rows.slice(0, 50).map((r, i) => ({ rank: i + 1, id: r.id, name: r.name, lv: r.lv, raids: r.raids, best: r.best, online: now - r.seen < 45000, me: r.id === req.uid })) };
+    return { by, myRank: me < 0 ? null : me + 1, online: db.prepare('SELECT COUNT(*) n FROM users WHERE seen>?').get(now - 45000).n, top: rows.slice(0, 50).map((r, i) => ({ rank: i + 1, id: r.id, name: r.name, lv: r.lv, raids: r.raids, best: r.best, pvp: r.pvp, vip: r.vip_until > now, online: now - r.seen < 45000, me: r.id === req.uid })) };
   }));
 
   // ---------------- Общий чат (опрос раз в несколько секунд) ----------------
@@ -184,10 +226,10 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
   app.get('/api/chat', wrap((req) => {
     const after = Number(req.query.after) || 0;
     const rows = after
-      ? db.prepare('SELECT c.id,c.user_id,c.name,c.text,c.ts,u.seen FROM chat c LEFT JOIN users u ON u.id=c.user_id WHERE c.id>? AND c.deleted=0 ORDER BY c.id LIMIT 100').all(after)
-      : db.prepare('SELECT * FROM (SELECT c.id,c.user_id,c.name,c.text,c.ts,u.seen FROM chat c LEFT JOIN users u ON u.id=c.user_id WHERE c.deleted=0 ORDER BY c.id DESC LIMIT 50) ORDER BY id').all();
+      ? db.prepare('SELECT c.id,c.user_id,c.name,c.text,c.ts,u.seen,u.vip_until FROM chat c LEFT JOIN users u ON u.id=c.user_id WHERE c.id>? AND c.deleted=0 ORDER BY c.id LIMIT 100').all(after)
+      : db.prepare('SELECT * FROM (SELECT c.id,c.user_id,c.name,c.text,c.ts,u.seen,u.vip_until FROM chat c LEFT JOIN users u ON u.id=c.user_id WHERE c.deleted=0 ORDER BY c.id DESC LIMIT 50) ORDER BY id').all();
     const now = Date.now();
-    return { messages: rows.map((m) => ({ id: m.id, uid: m.user_id, name: m.name, text: m.text, ts: m.ts, mine: m.user_id === req.uid, online: now - (m.seen || 0) < 45000 })) };
+    return { messages: rows.map((m) => ({ id: m.id, uid: m.user_id, name: m.name, text: m.text, ts: m.ts, mine: m.user_id === req.uid, online: now - (m.seen || 0) < 45000, vip: (m.vip_until || 0) > now })) };
   }));
   app.post('/api/chat', wrap((req) => db.transaction(() => {
     const text = String(req.body.text || '').replace(/\s+/g, ' ').trim();
@@ -211,13 +253,15 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
     log: db.prepare('SELECT * FROM log ORDER BY id DESC LIMIT 20').all(),
     crates: getCrates(db),
   })));
+  // Любой «донат» можно выдать вручную: монеты, осколки, страховки ракеты, уникальные ящики, VIP. userId: число или 'all' / 'me'
   app.post('/admin/api/grant', wrap((req) => {
-    const { userId, coins = 0, shards = 0 } = req.body;
-    if (!q.user.get(userId)) fail('no_user', 404);
-    db.prepare('UPDATE users SET coins=coins+?, shards=shards+? WHERE id=?').run(Math.trunc(coins), Math.trunc(shards), userId);
-    db.prepare('INSERT INTO gifts(user_id,coins,shards,note,created_at) VALUES(?,?,?,?,?)').run(userId, Math.trunc(coins), Math.trunc(shards), String(req.body.note || 'Подарок от администрации').slice(0, 80), Date.now());
-    logAct(db, userId, 'admin_grant', { by: req.uid, coins, shards });
-    return { user: outUser(q.user.get(userId)) };
+    const b = req.body;
+    const ids = b.userId === 'all' ? db.prepare('SELECT id FROM users WHERE banned=0').all().map((r) => r.id) : [b.userId === 'me' ? req.uid : Number(b.userId)];
+    if (b.userId !== 'all' && !q.user.get(ids[0])) fail('no_user', 404);
+    const g = { coins: b.coins, shards: b.shards, ins: b.ins, dc: b.dc, vipDays: b.vipDays };
+    db.transaction(() => ids.forEach((id) => grantProducts(db, id, g, b.note || 'Подарок от администрации')))();
+    logAct(db, ids[0], 'admin_grant', { by: req.uid, to: b.userId, ...g });
+    return { recipients: ids.length };
   }));
   app.post('/admin/api/ban', wrap((req) => {
     db.prepare('UPDATE users SET banned=? WHERE id=?').run(req.body.banned ? 1 : 0, req.body.userId);
@@ -247,7 +291,7 @@ export function createApp({ db, token, adminIds = [], bonusCd = 300, dev = false
   }));
   app.get('/admin/api/players', wrap((req) => {
     const s = String(req.query.search || '').trim(), like = `%${s}%`;
-    return { players: db.prepare(`SELECT u.id,u.name,u.lv,u.raids,u.best,u.banned,u.muted_until,(SELECT updated_at FROM saves WHERE user_id=u.id) seen
+    return { players: db.prepare(`SELECT u.id,u.name,u.lv,u.raids,u.best,u.banned,u.muted_until,u.vip_until,u.pvp,(SELECT updated_at FROM saves WHERE user_id=u.id) seen
       FROM users u WHERE (?='' OR CAST(u.id AS TEXT)=? OR u.name LIKE ?) ORDER BY u.lv DESC LIMIT 100`).all(s, s, like) };
   }));
   app.post('/admin/api/event', wrap((req) => {
